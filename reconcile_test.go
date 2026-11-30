@@ -189,3 +189,16 @@ func TestStateAddressesRoundTrip(t *testing.T) {
 		t.Fatalf("reloaded state = %+v", got)
 	}
 }
+
+func TestStateSetMaxIdMarksDirty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := NewState(path)
+	s.SetMaxId(0).Save()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("unchanged maxid wrote the state: %v", err)
+	}
+	s.SetMaxId(5).Save()
+	if got := NewState(path); got.MaxId != 5 {
+		t.Fatalf("maxid = %d, want 5", got.MaxId)
+	}
+}

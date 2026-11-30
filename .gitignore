@@ -5,3 +5,4 @@ config.yml
 state.json
 fixtures
 phpipam2dns
+.scratchpad/

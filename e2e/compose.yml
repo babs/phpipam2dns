@@ -1,0 +1,68 @@
+# E2E stack: phpIPAM (web + API) on MariaDB, and BIND accepting TSIG dynamic updates.
+# BIND publishes on 127.0.0.2:53 because phpipam2dns always targets port 53.
+name: phpipam2dns-e2e
+
+services:
+  # Ships the schema of the exact phpIPAM version under test to the MariaDB init dir.
+  schema:
+    image: phpipam/phpipam-www:v1.9.2
+    entrypoint: ["sh", "-c", "cp /phpipam/db/SCHEMA.sql /initdb/10-schema.sql && cp /seed.sql /initdb/20-seed.sql"]
+    volumes:
+      - initdb:/initdb
+      - ./seed.sql:/seed.sql:ro
+
+  db:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: e2e-root
+      MARIADB_DATABASE: phpipam
+      MARIADB_USER: phpipam
+      MARIADB_PASSWORD: e2e-phpipam
+    volumes:
+      - initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:33306:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 60
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+
+  web:
+    image: phpipam/phpipam-www:v1.9.2
+    environment:
+      IPAM_DATABASE_HOST: db
+      IPAM_DATABASE_USER: phpipam
+      IPAM_DATABASE_PASS: e2e-phpipam
+      IPAM_DATABASE_NAME: phpipam
+      IPAM_DISABLE_INSTALLER: "true"
+      # The API refuses plain HTTP; the test client sends X-Forwarded-Proto: https.
+      IPAM_TRUST_X_FORWARDED: "true"
+    ports:
+      - "127.0.0.1:18080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 2s
+      retries: 60
+    depends_on:
+      db:
+        condition: service_healthy
+
+  dns:
+    image: internetsystemsconsortium/bind9:9.20
+    command: ["-g", "-c", "/etc/bind/named.conf"]
+    volumes:
+      - ./named.conf:/etc/bind/named.conf:ro
+      - ./zones:/etc/bind/zones:ro
+    ports:
+      - "127.0.0.2:53:53/udp"
+      - "127.0.0.2:53:53/tcp"
+    healthcheck:
+      test: ["CMD", "dig", "+short", "@127.0.0.1", "e2e.test", "SOA"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  initdb: {}

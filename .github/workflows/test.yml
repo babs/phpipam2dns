@@ -1,0 +1,63 @@
+name: "Test"
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Codecov upload through OIDC, no stored token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # go.mod pins the language version only; go build -cover needs Go >= 1.20.
+          go-version: stable
+
+      - name: Vet
+        run: go vet ./... && go vet -tags e2e ./...
+
+      - name: Unit tests
+        run: go test -race -coverprofile=unit.cov ./...
+
+      - name: Start E2E stack
+        run: docker compose -f e2e/compose.yml up -d --wait
+
+      - name: E2E tests
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/e2ecov
+        run: |
+          mkdir -p "$GOCOVERDIR"
+          go test -tags e2e -count=1 -v ./e2e/
+          go tool covdata textfmt -i="$GOCOVERDIR" -o e2e.cov
+
+      - name: E2E stack logs
+        if: failure()
+        run: docker compose -f e2e/compose.yml logs
+
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ !cancelled() && hashFiles('unit.cov') != '' }}
+        with:
+          # Fork PRs get no OIDC token; Codecov then takes the upload tokenless.
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+          files: unit.cov
+          flags: unit
+          disable_search: true
+
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ !cancelled() && hashFiles('e2e.cov') != '' }}
+        with:
+          # Fork PRs get no OIDC token; Codecov then takes the upload tokenless.
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+          files: e2e.cov
+          flags: e2e
+          disable_search: true

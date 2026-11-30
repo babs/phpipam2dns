@@ -74,3 +74,15 @@ zone "example.com" in {
 Make sure bind has write permission on the folder to write journal files and write permission on zone files for bind to rewrite it on `rndc sync` calls.
 
 Reload bind and once configured accordingly, run `phpipam2dns`
+
+## Tests
+
+* Unit: `go test ./...`
+* End to end: phpIPAM (web + API), MariaDB and BIND in `e2e/compose.yml`, BIND published on `127.0.0.2:53`.
+  The suite builds the binary, makes changes through the phpIPAM API (static app code: reconcile path; user login: changelog path) and reads the result back from BIND.
+  ```
+  docker compose -f e2e/compose.yml up -d --wait
+  go test -tags e2e -count=1 ./e2e/
+  docker compose -f e2e/compose.yml down -v
+  ```
+  With `GOCOVERDIR` set, the binary is built with `-cover` and writes its coverage there (`go tool covdata textfmt` turns it into a profile).
