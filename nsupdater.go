@@ -27,12 +27,12 @@ func Reverse4(ip string) string {
 	return strings.Join(spip, ".") + ".in-addr.arpa."
 }
 
-func (u *NSUpdater) ensureReverse(hostname string, ip string, just_clean bool) {
+func (u *NSUpdater) ensureReverse(hostname string, ip string, just_clean bool) error {
 	full_ptr := Reverse4(ip)
 	dnssrvcnf, zonename, err := u.GetServerConfigForHostname(full_ptr)
 	if err != nil {
 		log.Warningln(err)
-		return
+		return nil
 	}
 
 	c := new(dns.Client)
@@ -86,25 +86,26 @@ func (u *NSUpdater) ensureReverse(hostname string, ip string, just_clean bool) {
 		c.TsigSecret = map[string]string{dns.Fqdn(dnssrvcnf.KeyName): dnssrvcnf.Secret}
 		rsp, _, err := c.Exchange(rev_msg, dnssrvcnf.Server+":53")
 		if err != nil {
-			log.Errorln("dns:Client.Exchange ... %v: %v", dnssrvcnf.Server, err)
-			return
+			log.Errorf("dns:Client.Exchange ... %v: %v", dnssrvcnf.Server, err)
+			return fmt.Errorf("update %v on %v: %w", zonename, dnssrvcnf.Server, err)
 		}
 
-		if rsp.Rcode == dns.RcodeSuccess {
-			log.Debugf("Update ok %+v", rev_msg.Ns)
-		} else {
-			log.Errorln("error updating rcode=%v for %+v", dns.RcodeToString[rsp.Rcode], rev_msg.Ns)
+		if rsp.Rcode != dns.RcodeSuccess {
+			log.Errorf("error updating rcode=%v for %+v", dns.RcodeToString[rsp.Rcode], rev_msg.Ns)
+			return fmt.Errorf("update %v on %v: rcode %v", zonename, dnssrvcnf.Server, dns.RcodeToString[rsp.Rcode])
 		}
+		log.Debugf("Update ok %+v", rev_msg.Ns)
 	} else {
 		log.Debugf("%v already ok in %v", hostname, full_ptr)
 	}
+	return nil
 }
 
-func (u *NSUpdater) ensureStraight(hostname string, ip string, just_clean bool) {
+func (u *NSUpdater) ensureStraight(hostname string, ip string, just_clean bool) error {
 	dnssrvcnf, zonename, err := u.GetServerConfigForHostname(hostname)
 	if err != nil {
 		log.Warningln(err)
-		return
+		return nil
 	}
 
 	c := new(dns.Client)
@@ -159,35 +160,35 @@ func (u *NSUpdater) ensureStraight(hostname string, ip string, just_clean bool) 
 		rsp, _, err := c.Exchange(rev_msg, dnssrvcnf.Server+":53")
 		if err != nil {
 			log.Errorf("dns:Client.Exchange ... %v: %v", dnssrvcnf.Server, err)
-			return
+			return fmt.Errorf("update %v on %v: %w", zonename, dnssrvcnf.Server, err)
 		}
 
-		if rsp.Rcode == dns.RcodeSuccess {
-			log.Debugf("Update ok %+v", rev_msg.Ns)
-		} else {
-			log.Errorln("error updating rcode=%v for %+v", dns.RcodeToString[rsp.Rcode], rev_msg.Ns)
+		if rsp.Rcode != dns.RcodeSuccess {
+			log.Errorf("error updating rcode=%v for %+v", dns.RcodeToString[rsp.Rcode], rev_msg.Ns)
+			return fmt.Errorf("update %v on %v: rcode %v", zonename, dnssrvcnf.Server, dns.RcodeToString[rsp.Rcode])
 		}
+		log.Debugf("Update ok %+v", rev_msg.Ns)
 	} else {
 		log.Debugf("%v already ok in %v", hostname, ip)
 	}
+	return nil
 }
 
-func (u *NSUpdater) Ensure(hostname string, ip string) {
+func (u *NSUpdater) Ensure(hostname string, ip string) error {
 	hostname = dns.Fqdn(hostname)
-	// Reverse
-	u.ensureReverse(hostname, ip, false)
-	// Straight
-	u.ensureStraight(hostname, ip, false)
+	return firstErr(
+		u.ensureReverse(hostname, ip, false),
+		u.ensureStraight(hostname, ip, false),
+	)
 }
 
-func (u *NSUpdater) Delete(hostname string, ip string) {
+func (u *NSUpdater) Delete(hostname string, ip string) error {
 	hostname = dns.Fqdn(hostname)
-	// Reverse
-	u.ensureReverse(hostname, ip, true)
-	// Straight
+	err := u.ensureReverse(hostname, ip, true)
 	if hostname != "." {
-		u.ensureStraight(hostname, ip, true)
+		err = firstErr(err, u.ensureStraight(hostname, ip, true))
 	}
+	return err
 }
 
 func (s *NSUpdater) GetServerConfigForHostname(hostname string) (*ServerDefinition, string, error) {
@@ -213,4 +214,14 @@ func (s *NSUpdater) GetServerConfigForHostname(hostname string) (*ServerDefiniti
 	} else {
 		return &elected_serverdef, elected_zonename, nil
 	}
+}
+
+// firstErr returns the first non-nil error; every call is still made by the caller.
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

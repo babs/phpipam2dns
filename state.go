@@ -7,7 +7,8 @@ import (
 
 type State struct {
 	filename      string
-	MaxId         int `json:"maxid"`
+	MaxId         int      `json:"maxid"`
+	Addresses     Snapshot `json:"addresses,omitempty"`
 	writeRequired bool
 }
 
@@ -40,5 +41,14 @@ func (s *State) SetMaxId(maxid int) *State {
 		s.writeRequired = true
 	}
 	s.MaxId = maxid
+	return s
+}
+
+// SetAddresses records the last reconciled snapshot so API deletes made while stopped are still seen.
+func (s *State) SetAddresses(snap Snapshot) *State {
+	if !s.Addresses.Equal(snap) {
+		s.writeRequired = true
+	}
+	s.Addresses = snap
 	return s
 }
