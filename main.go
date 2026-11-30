@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,11 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	log "github.com/sirupsen/logrus"
 )
+
+// reconcileEvery is the number of 1 s loops between two ipaddresses reconciliations.
+const reconcileEvery = 15
+
+const queryTimeout = 10 * time.Second
 
 func main() {
 	initlog()
@@ -37,12 +43,33 @@ func main() {
 
 	if *skipState {
 		state.MaxId = 0
+		state.Addresses = nil
 	}
 
 	ipamdb := IpamDB{}
 	ipamdb.Open(config.DSN)
 	defer ipamdb.Close()
-	for {
+
+	reconcile := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+		cur, err := ipamdb.LoadSnapshot(ctx)
+		cancel()
+		if err != nil {
+			log.Errorf("reconcile: %v", err)
+			return
+		}
+		plan, err := Diff(state.Addresses, cur)
+		if err != nil {
+			log.Errorf("reconcile: %v", err)
+			return
+		}
+		state.SetAddresses(plan.Apply(&nsu, cur))
+	}
+
+	for loop := 0; ; loop++ {
+		if loop%reconcileEvery == 0 {
+			reconcile()
+		}
 		ipamdb.ProcessChangelogRecords(state.MaxId, func(record ChangelogRecord) bool {
 			log.Infof(
 				"changeid=%v  action=%v  object[type=%v id=%v] => hostname:%v  ip:%v\n",
@@ -55,11 +82,11 @@ func main() {
 			)
 
 			if record.caction == "delete" {
-				nsu.Delete(record.hostname, record.ip)
+				_ = nsu.Delete(record.hostname, record.ip) // logged inside; reconcile retries
 			}
 
 			if record.caction == "add" || record.caction == "edit" {
-				nsu.Ensure(record.hostname, record.ip)
+				_ = nsu.Ensure(record.hostname, record.ip) // logged inside; reconcile retries
 			}
 
 			return true

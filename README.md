@@ -6,7 +6,21 @@ Side effect is a tool that applies phpIPAM changelog to DNS via dynamic updates.
 ## usage
 
 * `-once`: run only once and exits, by default it loops forever with a one second sleep in-between
-* `-skip-state`: start to handle the changelogs from the first entry
+* `-skip-state`: start to handle the changelogs from the first entry, and reconcile every address again
+
+## Reconciliation
+
+phpIPAM writes no changelog row for changes made through its API (no logged-in user), so the changelog alone misses them.
+Every 15 seconds (and on the first loop), phpipam2dns also reads every address that has a hostname from `ipaddresses` and diffs it against the previous read:
+
+* new or changed address: A and PTR ensured (the stale A/PTR of a renamed or readdressed one is deleted first)
+* removed address, or hostname cleared: A and PTR deleted
+* rows sharing a deleted hostname or IP are ensured again, since a delete clears every A of the name and every PTR of the IP
+* a failed DNS update is retried on the next pass
+* an empty read while the previous one was not is refused, so an emptied table cannot wipe the zones
+
+The last read is kept in `state.json` (`addresses`), so deletions made while phpipam2dns is stopped are still applied. Without it (first run, `-skip-state`), every address is ensured once.
+A hostname has a single A and an IP a single PTR: two addresses sharing either one overwrite each other.
 
 ## Configuration
 
