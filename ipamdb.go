@@ -17,6 +17,8 @@ type ChangelogRecord struct {
 	hostname string
 	ip       string
 	cdiff    string
+	// oldHostname is the name an edit renamed or cleared, empty otherwise.
+	oldHostname string
 }
 
 type IpamDB struct {
@@ -50,6 +52,16 @@ func (i *IpamDB) Open(dsn string) *IpamDB {
 
 var changelogHostnameFinder = regexp.MustCompile(`\[hostname\]. (.+)\r`)
 var changelogIPFinder = regexp.MustCompile(`\[ip_addr\]. (.*?)\r`)
+var changelogHostnameEditFinder = regexp.MustCompile(`\[hostname\]: (.*?) => .*?\r`)
+
+// renamedFrom returns the hostname an edit changed away from; phpIPAM writes NULL for an empty value.
+func renamedFrom(cdiff string) string {
+	m := changelogHostnameEditFinder.FindStringSubmatch(cdiff)
+	if m == nil || m[1] == "NULL" {
+		return ""
+	}
+	return m[1]
+}
 
 func (i *IpamDB) ProcessChangelogRecords(resumeFrom int, clrprocessor func(ChangelogRecord) bool) {
 	i.db.QueryRow("SELECT MAX(cid) FROM changelog").Scan(&i.maxlogid)
@@ -60,7 +72,7 @@ func (i *IpamDB) ProcessChangelogRecords(resumeFrom int, clrprocessor func(Chang
 	  FROM changelog 
 	  LEFT JOIN ipaddresses ON ctype = 'ip_addr' AND ipaddresses.id = coid
 	  WHERE 1
-		AND ( hostname IS NOT NULL OR caction = "delete" )
+		AND ( hostname IS NOT NULL OR caction IN ("delete", "edit") )
 		AND cid > ? AND cid <= ?
 		AND cresult = 'success'
 		AND ctype = 'ip_addr'
@@ -77,11 +89,15 @@ func (i *IpamDB) ProcessChangelogRecords(resumeFrom int, clrprocessor func(Chang
 			panic(err)
 		}
 
-		if clrecord.ip == "" {
+		// An edit diff holds "[ip_addr]: old => new" at best: once the address is gone, ip stays empty and the delete row clears the PTR.
+		if clrecord.ip == "" && clrecord.caction != "edit" {
 			matches := changelogIPFinder.FindAllStringSubmatch(clrecord.cdiff, -1)
 			clrecord.ip = matches[0][1]
 		}
-		if clrecord.hostname == "" {
+		// An edit diff reads "old => new": the joined row holds the current name.
+		if clrecord.caction == "edit" {
+			clrecord.oldHostname = renamedFrom(clrecord.cdiff)
+		} else if clrecord.hostname == "" {
 			matches := changelogHostnameFinder.FindAllStringSubmatch(clrecord.cdiff, -1)
 			if matches[0][1] != "/ " {
 				clrecord.hostname = matches[0][1]

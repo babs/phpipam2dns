@@ -85,7 +85,11 @@ func main() {
 				_ = nsu.Delete(record.hostname, record.ip) // logged inside; reconcile retries
 			}
 
-			if record.caction == "add" || record.caction == "edit" {
+			if record.oldHostname != "" && record.oldHostname != record.hostname {
+				_ = nsu.Delete(record.oldHostname, record.ip) // logged inside
+			}
+
+			if (record.caction == "add" || record.caction == "edit") && record.hostname != "" {
 				_ = nsu.Ensure(record.hostname, record.ip) // logged inside; reconcile retries
 			}
 
