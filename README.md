@@ -86,3 +86,4 @@ Reload bind and once configured accordingly, run `phpipam2dns`
   docker compose -f e2e/compose.yml down -v
   ```
   With `GOCOVERDIR` set, the binary is built with `-cover` and writes its coverage there (`go tool covdata textfmt` turns it into a profile).
+* CI: unit, E2E and combined coverage in the job summary; the HTML report is the `coverage` artifact.
