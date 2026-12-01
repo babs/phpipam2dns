@@ -12,19 +12,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: read
-      # Codecov upload through OIDC, no stored token.
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          # go.mod pins the language version only; go build -cover needs Go >= 1.20.
+          # Latest patch release: govulncheck also reports stdlib CVEs of the toolchain.
           go-version: stable
 
       - name: Vet
         run: go vet ./... && go vet -tags e2e ./...
+
+      - name: Govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: Unit tests
         run: go test -race -coverprofile=unit.cov ./...
@@ -44,20 +43,21 @@ jobs:
         if: failure()
         run: docker compose -f e2e/compose.yml logs
 
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: ${{ !cancelled() && hashFiles('unit.cov') != '' }}
-        with:
-          # Fork PRs get no OIDC token; Codecov then takes the upload tokenless.
-          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
-          files: unit.cov
-          flags: unit
-          disable_search: true
-
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - name: Coverage
         if: ${{ !cancelled() && hashFiles('e2e.cov') != '' }}
+        run: |
+          { head -n 1 unit.cov; tail -q -n +2 unit.cov e2e.cov; } > all.cov
+          {
+            echo "| Suite | Coverage |"
+            echo "|---|---|"
+            for f in unit e2e all; do
+              echo "| $f | $(go tool cover -func="$f.cov" | tail -n 1 | awk '{print $NF}') |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -html=all.cov -o coverage.html
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('coverage.html') != '' }}
         with:
-          # Fork PRs get no OIDC token; Codecov then takes the upload tokenless.
-          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
-          files: e2e.cov
-          flags: e2e
-          disable_search: true
+          name: coverage
+          path: coverage.html

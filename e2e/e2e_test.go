@@ -164,7 +164,8 @@ func build(t *testing.T) string {
 	bin := filepath.Join(t.TempDir(), "phpipam2dns")
 	args := []string{"build", "-o", bin}
 	if os.Getenv("GOCOVERDIR") != "" {
-		args = append(args, "-cover")
+		// atomic matches the unit profile from go test -race, so both merge into one report.
+		args = append(args, "-cover", "-covermode=atomic")
 	}
 	cmd := exec.Command("go", append(args, "..")...)
 	if out, err := cmd.CombinedOutput(); err != nil {
